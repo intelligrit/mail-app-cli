@@ -29,6 +29,7 @@ var (
 	msgNoCache       bool
 	msgForceRefresh  bool
 	msgGmailPolicy   string
+	msgContentFormat string
 )
 
 // sanitizeCacheKey replaces non-alphanumeric chars so the key is safe as a filename component.
@@ -71,10 +72,14 @@ var messagesListCmd = &cobra.Command{
 		if msgAccount == "" || msgMailbox == "" {
 			return fmt.Errorf("both --account and --mailbox are required")
 		}
+		client, err := newContentClient()
+		if err != nil {
+			return err
+		}
 
 		// Build a cache key that encodes all query parameters so different queries
 		// get separate cache entries.
-		cacheKey := fmt.Sprintf("msgs-%s-%s-%d-%d-%v-%v-%s-%v-%v",
+		cacheKey := fmt.Sprintf("msgs-%s-%s-%d-%d-%v-%v-%s-%v-%v-%s-v2",
 			sanitizeCacheKey(msgAccount),
 			sanitizeCacheKey(msgMailbox),
 			msgLimit, msgOffset,
@@ -82,9 +87,10 @@ var messagesListCmd = &cobra.Command{
 			sanitizeCacheKey(msgSince),
 			msgWithContent,
 			msgWithHeaders,
+			msgContentFormat,
 		)
 
-		// Try cache first (skip if content requested — content is per-user and typically large)
+		// Each content format has its own cache entry.
 		if !msgNoCache && !msgForceRefresh {
 			c, err := cache.New()
 			if err == nil {
@@ -102,7 +108,6 @@ var messagesListCmd = &cobra.Command{
 			}
 		}
 
-		client := mail.NewClient()
 		messages, err := client.GetMessagesJSON(msgAccount, msgMailbox, msgLimit, msgOffset, msgUnread, msgFlaggedFilter, msgWithContent, msgWithHeaders, msgSince)
 		if err != nil {
 			return fmt.Errorf("failed to get messages: %w", err)
@@ -137,7 +142,10 @@ var messagesShowCmd = &cobra.Command{
 			return fmt.Errorf("both --account and --mailbox are required")
 		}
 
-		client := mail.NewClient()
+		client, err := newContentClient()
+		if err != nil {
+			return err
+		}
 		message, err := client.GetMessageDetailsJSON(msgAccount, msgMailbox, messageID)
 		if err != nil {
 			return fmt.Errorf("failed to get message: %w", err)
@@ -151,6 +159,18 @@ var messagesShowCmd = &cobra.Command{
 		fmt.Println(string(output))
 		return nil
 	},
+}
+
+func newContentClient() (*mail.Client, error) {
+	client := mail.NewClient()
+	switch msgContentFormat {
+	case "auto":
+	case "mail":
+		client.UseMailContent = true
+	default:
+		return nil, fmt.Errorf("--content-format must be auto or mail")
+	}
+	return client, nil
 }
 
 // reportMutation prints a batch result and returns an error if any ID failed.
@@ -369,7 +389,10 @@ func newUnifiedCmd(use, short, mailboxType string) *cobra.Command {
 		Use:   use,
 		Short: short,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			client := mail.NewClient()
+			client, err := newContentClient()
+			if err != nil {
+				return err
+			}
 			messages, err := client.GetUnifiedMessagesJSON(mailboxType, msgLimit, msgOffset, msgWithContent, msgWithHeaders)
 			if err != nil {
 				return fmt.Errorf("failed to get %s messages: %w", mailboxType, err)
@@ -460,6 +483,12 @@ func init() {
 	messagesListCmd.Flags().StringVarP(&msgSince, "since", "s", "", "Show messages since date (format: YYYY-MM-DD or YYYY-MM-DD HH:MM:SS)")
 	messagesListCmd.Flags().BoolVar(&msgNoCache, "no-cache", false, "Bypass cache and fetch fresh data")
 	messagesListCmd.Flags().BoolVar(&msgForceRefresh, "force-refresh", false, "Force refresh cache with fresh data")
+	for _, cmd := range []*cobra.Command{
+		messagesListCmd, messagesShowCmd, messagesInboxCmd, messagesUnreadCmd,
+		messagesSentCmd, messagesDraftsCmd, messagesFlaggedCmd, messagesTrashCmd, messagesJunkCmd,
+	} {
+		cmd.Flags().StringVar(&msgContentFormat, "content-format", "auto", "Body rendering: auto (prefer HTML-derived text) or mail (Mail.app text)")
+	}
 
 	// Mark-specific flags
 	messagesMarkCmd.Flags().BoolVarP(&msgRead, "read", "r", true, "Mark as read (default) or use --read=false for unread")

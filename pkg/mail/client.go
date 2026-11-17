@@ -13,6 +13,8 @@ import (
 type Client struct {
 	// Progress receives human-readable archive stages while osascript runs.
 	Progress func(string)
+	// UseMailContent skips HTML conversion and returns Mail.app's text directly.
+	UseMailContent bool
 }
 
 // NewClient creates a new Mail.app client
@@ -759,11 +761,11 @@ func (c *Client) GetMessagesJSON(accountName, mailboxName string, limit, offset 
 		limitClause = fmt.Sprintf("if (indices.length > %d) indices = indices.slice(0, %d);", limit, limit)
 	}
 
-	contentField := "content: '',"
+	contentRead := "const body = {content: '', source: ''};"
 	if withContent {
 		// content() is never bulk-fetched: it is large and can trigger a
 		// blocking body download inside Mail.app.
-		contentField = "content: M.byId(cols.id[i]).content() || '',"
+		contentRead = fmt.Sprintf("const body = readMessageBody(M.byId(cols.id[i]), %t);", c.UseMailContent)
 	}
 
 	// allHeaders is a large string and ~9x slower to bulk-fetch than the
@@ -779,7 +781,7 @@ func (c *Client) GetMessagesJSON(accountName, mailboxName string, limit, offset 
 	script := fmt.Sprintf(`
 const mail = Application('Mail');
 const result = [];
-`+jsResolveMailbox+jsParseThreadHeaders+`
+`+jsResolveMailbox+jsParseThreadHeaders+jsReadMessageBody+`
 try {
 	const acc = mail.accounts.byName('%s');
 	const mbox = resolveMailbox(acc, '%s');
@@ -822,6 +824,7 @@ try {
 		const i = indices[k];
 		try {
 			if (get(i, 'deletedStatus')) continue;
+			%s
 			result.push({
 				id: String(get(i, 'id')),
 				messageId: get(i, 'messageId') || '',
@@ -832,7 +835,8 @@ try {
 				read: get(i, 'readStatus'),
 				flagged: get(i, 'flaggedStatus'),
 				messageSize: 0,
-				%s
+				content: body.content,
+				_source: body.source,
 				%s
 				mailbox: mboxName,
 				account: accName
@@ -848,15 +852,15 @@ try {
 JSON.stringify(result);
 `, escapeJSString(accountName), escapeJSString(mailboxName),
 		unreadFilter, flaggedFilter, sinceFilter, offsetClause, limitClause,
-		headerProp, contentField, headerFields)
+		headerProp, contentRead, headerFields)
 
 	output, err := c.runJXA(script)
 	if err != nil {
 		return nil, err
 	}
 
-	var messages []Message
-	if err := json.Unmarshal([]byte(output), &messages); err != nil {
+	messages, err := decodeMessages(output)
+	if err != nil {
 		return nil, fmt.Errorf("failed to parse messages JSON: %w", err)
 	}
 
@@ -868,7 +872,7 @@ func (c *Client) GetMessageDetailsJSON(accountName, mailboxName, messageID strin
 	script := fmt.Sprintf(`
 const mail = Application('Mail');
 let result = null;
-`+jsResolveMailbox+jsParseThreadHeaders+`
+`+jsResolveMailbox+jsParseThreadHeaders+jsReadMessageBody+`
 try {
 	const acc = mail.accounts.byName('%s');
 	const mbox = resolveMailbox(acc, '%s');
@@ -895,6 +899,7 @@ try {
 		}
 
 		const threadHeaders = parseThreadHeaders(msg.allHeaders() || '');
+		const body = readMessageBody(msg, %t);
 
 		result = {
 			id: String(msg.id()),
@@ -906,7 +911,8 @@ try {
 			read: msg.readStatus(),
 			flagged: msg.flaggedStatus(),
 			messageSize: msg.messageSize(),
-			content: msg.content() || '',
+			content: body.content,
+			_source: body.source,
 			mailbox: mbox.name(),
 			account: acc.name(),
 			toRecipients: toRecipients,
@@ -921,18 +927,19 @@ try {
 }
 
 JSON.stringify(result);
-`, escapeJSString(accountName), escapeJSString(mailboxName), escapeJSString(messageID))
+`, escapeJSString(accountName), escapeJSString(mailboxName), escapeJSString(messageID), c.UseMailContent)
 
 	output, err := c.runJXA(script)
 	if err != nil {
 		return nil, err
 	}
 
-	var message Message
-	if err := json.Unmarshal([]byte(output), &message); err != nil {
+	var raw messageBodyResult
+	if err := json.Unmarshal([]byte(output), &raw); err != nil {
 		return nil, fmt.Errorf("failed to parse message JSON: %w", err)
 	}
 
+	message := raw.message()
 	return &message, nil
 }
 

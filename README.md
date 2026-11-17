@@ -121,6 +121,34 @@ Show full message details:
 mail-app-cli messages show <message-id> -a "Gmail" -m "INBOX"
 ```
 
+Message `Content` defaults to readable text converted from the HTML body when
+one is available. The converter preserves paragraph and heading breaks, lists,
+quotes, preformatted text, and link destinations, while skipping scripts,
+styles, tracking images, and content hidden with HTML attributes or inline
+styles. It removes object placeholders, zero-width junk, soft hyphens, and
+stray control characters, including in preformatted blocks, while preserving
+meaningful Unicode such as emoji joiners. It runs entirely inside the Go
+binary; no `anydoc`, Node.js, or other converter is required, and it never
+fetches remote images or links.
+
+Messages without HTML keep Mail.app's text exactly as returned. Unavailable,
+malformed, empty, or oversized HTML/MIME also falls back to Mail.app's text.
+HTML attachments and forwarded-message attachments are excluded. Source
+messages larger than 8 MiB use the fallback to bound conversion work.
+
+To request Mail.app's original text rendition explicitly:
+
+```bash
+mail-app-cli messages show <message-id> -a "Gmail" -m "INBOX" --content-format mail
+```
+
+`--content-format auto` (the default) and `--content-format mail` also work on
+`messages list` and all unified message views. Lists still require
+`--with-content` to fetch bodies; without it, no body or MIME source is read.
+HTML conversion reads the MIME source in addition to Mail.app's text, so it can
+cost more than the original rendition. Only the resulting text is included in
+JSON and message-list caches; raw MIME is never returned or cached.
+
 Mark messages as read/unread (any number of IDs, one Mail.app round trip):
 
 ```bash
