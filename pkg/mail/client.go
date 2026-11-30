@@ -989,9 +989,12 @@ try {
 				mimeType: mimeType
 			});
 		}
+	} else {
+		throw 'Message not found';
 	}
 } catch (e) {
-	// Handle errors gracefully
+	// A partial list must never be reported as successful enumeration.
+	throw new Error('attachment enumeration failed after ' + result.length + ' attachment(s)');
 }
 
 JSON.stringify(result);
