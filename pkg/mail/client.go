@@ -825,12 +825,13 @@ try {
 		try {
 			if (get(i, 'deletedStatus')) continue;
 			%s
+			const received = get(i, 'dateReceived');
 			result.push({
 				id: String(get(i, 'id')),
 				messageId: get(i, 'messageId') || '',
 				subject: get(i, 'subject') || '',
 				sender: get(i, 'sender') || '',
-				dateReceived: (get(i, 'dateReceived') || new Date()).toISOString(),
+				dateReceived: received ? received.toISOString() : '',
 				dateSent: (get(i, 'dateSent') || new Date()).toISOString(),
 				read: get(i, 'readStatus'),
 				flagged: get(i, 'flaggedStatus'),

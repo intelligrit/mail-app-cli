@@ -117,11 +117,13 @@ func TestClientBodyRendering(t *testing.T) {
 		withBody bool
 		source   string
 		want     string
+		noDate   bool
 	}{
-		{"html default", false, true, "Content-Type: text/html\n\n<h1>Heading</h1><p>Body</p>", "Heading\n\nBody"},
-		{"plain fallback", false, true, "Content-Type: text/plain\n\nPlain", "Mail text\nunchanged"},
-		{"legacy override", true, true, "Content-Type: text/html\n\n<p>HTML</p>", "Mail text\nunchanged"},
-		{"metadata only", false, false, "", ""},
+		{"html default", false, true, "Content-Type: text/html\n\n<h1>Heading</h1><p>Body</p>", "Heading\n\nBody", false},
+		{"plain fallback", false, true, "Content-Type: text/plain\n\nPlain", "Mail text\nunchanged", false},
+		{"legacy override", true, true, "Content-Type: text/html\n\n<p>HTML</p>", "Mail text\nunchanged", false},
+		{"metadata only", false, false, "", "", false},
+		{"missing received date", false, false, "", "", true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			sourceJSON, _ := json.Marshal(tt.source)
@@ -133,7 +135,7 @@ function Application(name) {
         toRecipients: () => [], ccRecipients: () => [], bccRecipients: () => []
     };
     const props = {id: 42, subject: 'Subject', sender: 'Sender', messageId: '<42>',
-        dateReceived: new Date('2026-01-01'), dateSent: new Date('2026-01-01'),
+        dateReceived: %t ? null : new Date('2026-01-01'), dateSent: new Date('2026-01-01'),
         readStatus: false, flaggedStatus: false, deletedStatus: false,
         messageSize: 100, allHeaders: 'In-Reply-To: <parent>'};
     const messages = {length: 1, byId: () => msg};
@@ -145,7 +147,7 @@ function Application(name) {
     const acc = {name: () => 'Fixture', mailboxes: {name: () => ['INBOX'], at: () => mbox}};
     return {accounts: {byName: () => acc}};
 }
-`, tt.withBody, sourceJSON)
+`, tt.withBody, sourceJSON, tt.noDate)
 			t.Setenv("MAIL_APP_TEST_PREFIX", prefix)
 			client := NewClient()
 			client.UseMailContent = tt.legacy
@@ -155,6 +157,9 @@ function Application(name) {
 			}
 			if len(messages) != 1 || messages[0].Content != tt.want || messages[0].InReplyTo != "<parent>" {
 				t.Fatalf("list: %+v", messages)
+			}
+			if tt.noDate && messages[0].DateReceived != "" {
+				t.Fatalf("missing received date was invented: %q", messages[0].DateReceived)
 			}
 			if tt.withBody {
 				message, err := client.GetMessageDetailsJSON("Fixture", "INBOX", "42")
